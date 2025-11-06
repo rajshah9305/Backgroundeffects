@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Enhanced Background Switcher</title>
+    
+    <!-- Load Tailwind CSS for styling the UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Load Delaunator library (required for Crystalline Web) -->
+    <script src="https://cdn.jsdelivr.net/npm/delaunator@5.0.0/delaunator.min.js"></script>
+
+    <style>
+        /* Basic reset */
+        body {
+            margin: 0;
+            padding: 0;
+            color: white;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            overflow: hidden; /* Hide scrollbars */
+            background-color: #000; /* Default background */
+        }
+
+        /* Canvas fills the entire screen and stays in the back */
+        #bg-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: -1;
+            display: block;
+        }
+        
+        /* Centered content */
+        .content {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            text-align: center;
+            flex-direction: column;
+            padding: 20px;
+            box-sizing: border-box;
+            /* Added transitions for smooth text and shadow changes */
+            transition: opacity 0.5s ease-in-out, text-shadow 0.5s ease-in-out;
+        }
+        
+        .content h1, .content p {
+            /* This ensures text-shadow transitions smoothly */
+            transition: text-shadow 0.5s ease-in-out;
+        }
+
+        /* UI Panel for the switcher */
+        .ui-panel {
+            position: fixed;
+            top: 1rem;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90%;
+            max-width: 900px;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(12px);
+            border-radius: 12px;
+            padding: 0.75rem;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        /* Container for the buttons to scroll on mobile */
+        .button-container {
+            display: flex;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            gap: 0.5rem;
+            /* Hide scrollbar */
+            -ms-overflow-style: none;  /* IE and Edge */
+            scrollbar-width: none;  /* Firefox */
+        }
+        .button-container::-webkit-scrollbar {
+            display: none; /* Chrome, Safari, Opera */
+        }
+        
+        .switcher-button {
+            flex-shrink: 0; /* Prevent buttons from shrinking */
+            padding: 0.5rem 1rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: rgba(255, 255, 255, 0.7);
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+            white-space: nowrap; /* Keep button text on one line */
+        }
+        
+        .switcher-button:hover {
+            background-color: rgba(255, 255, 255, 0.1);
+            color: white;
+        }
+        
+        .switcher-button.active {
+            background-color: rgba(255, 255, 255, 0.2);
+            color: white;
+            border-color: rgba(255, 255, 255, 0.3);
+        }
+
+    </style>
+    <!-- Using the Inter font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+    <!-- The single canvas element for all animations -->
+    <canvas id="bg-canvas"></canvas>
+
+    <!-- UI for switching backgrounds -->
+    <div class="ui-panel">
+        <div id="button-container" class="button-container">
+            <!-- Buttons will be dynamically inserted here by JS -->
+        </div>
+    </div>
+
+    <!-- Example content (will be updated by JS) -->
+    <div class="content">
+        <h1 id="content-title" class="text-5xl font-bold"></h1>
+        <p id="content-desc" class="text-xl max-w-2xl mt-4"></p>
+    </div>
+
+    <script>
+        /**
+         * Enhanced Background Switcher
+         * A refactored, object-oriented animation manager.
+         */
+        const animationManager = (function() {
+            // --- Core Components ---
+            const canvas = document.getElementById('bg-canvas');
+            const ctx = canvas.getContext('2d');
+            const contentTitle = document.getElementById('content-title');
+            const contentDesc = document.getElementById('content-desc');
+            const buttonContainer = document.getElementById('button-container');
+
+            // --- State ---
+            let currentAnimationName = null;
+            let globalAnimationId = null;
+            
+            // Transition State
+            let isFadingOut = false;
+            let isFadingIn = false;
+            let fadeOpacity = 0;
+            let animationToSwitchTo = null;
+            const fadeSpeed = 0.04; // Controls speed of fade-to-black
+
+            // Global mouse object, used by multiple animations
+            const mouse = {
+                x: null,
+                y: null,
+                targetSpeed: 1.0, // For horizon
+                currentSpeed: 1.0 // For horizon
+            };
+
+            // ===========================================
+            // --- ANIMATION DEFINITIONS ---
+            // ===========================================
+            
+            // Each animation is an object with its own state and methods.
+            const animations = {
+                
+                // --- 1. DIGITAL RAIN ---
+                'digital': {
+                    columns: 0,
+                    streams: [],
+                    fontSize: 16,
+                    fadeSpeed: 0.05,
+                    streamColor: '#0F0',
+                    leaderColor: '#CFC',
+                    charSet: 'アァカサタナハマヤャラワガザダバパイィキシチニヒミリヰギジヂビピウゥクスツヌフムユュルグズブヅプエェケセテネヘメレヱゲゼデベペオォコソトノホモヨョロヲゴゾドボポヴッン0123456789',
+                    data: { 
+                        title: 'Digital Rain', 
+                        desc: 'Cascading "digital rain." Classic matrix-style effect.',
+                        textShadow: '0 0 10px rgba(0, 255, 0, 0.5), 0 0 5px rgba(0, 0, 0, 0.7)' 
+                    },
+                    getRandomChar: function() {
+                        return this.charSet[Math.floor(Math.random() * this.charSet.length)];
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#000';
+                        const newColumns = Math.floor(canvas.width / this.fontSize);
+                        
+                        // --- Resize Fix ---
+                        // Ensure the streams array matches the new column count
+                        if (!isResize || this.streams.length === 0) {
+                            this.columns = newColumns;
+                            this.streams = [];
+                            for (let i = 0; i < this.columns; i++) {
+                                this.streams[i] = Math.random() * -canvas.height;
+                            }
+                        } else if (newColumns > this.columns) {
+                            // Window got wider
+                            for (let i = this.columns; i < newColumns; i++) {
+                                this.streams[i] = Math.random() * -canvas.height;
+                            }
+                        } else if (newColumns < this.columns) {
+                            // Window got narrower
+                            this.streams.length = newColumns;
+                        }
+                        this.columns = newColumns;
+                        // --- End Resize Fix ---
+
+                        ctx.font = `${this.fontSize}px 'Courier New', Courier, monospace`;
+                        ctx.textAlign = 'center';
+                    },
+                    animate: function() {
+                        ctx.fillStyle = `rgba(0, 0, 0, ${this.fadeSpeed})`;
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        for (let i = 0; i < this.columns; i++) {
+                            const char = this.getRandomChar();
+                            const x = i * this.fontSize + (this.fontSize / 2);
+                            const y = this.streams[i];
+
+                            ctx.fillStyle = this.streamColor;
+                            ctx.fillText(char, x, y);
+                            if (Math.random() > 0.05) {
+                                ctx.fillStyle = this.leaderColor;
+                                ctx.fillText(this.getRandomChar(), x, y);
+                            }
+                            if (y > canvas.height && Math.random() > 0.98) {
+                                this.streams[i] = 0;
+                            } else {
+                                this.streams[i] += this.fontSize;
+                            }
+                        }
+                    },
+                    cleanup: function() { /* No listeners to remove */ }
+                },
+
+                // --- 2. PLASMA CLOUDS ---
+                'plasma': {
+                    blobs: [],
+                    blobCount: 8,
+                    minSpeed: 0.2,
+                    maxSpeed: 0.6,
+                    colors: ['rgba(180, 0, 255, 0.3)', 'rgba(0, 100, 255, 0.3)', 'rgba(255, 0, 150, 0.3)'],
+                    data: { 
+                        title: 'Plasma Clouds', 
+                        desc: 'Soft, ambient, and gently drifting plasma orbs.',
+                        textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)'
+                    },
+                    Blob: class {
+                        constructor(colors, minSpeed, maxSpeed) {
+                            this.colors = colors;
+                            this.minSpeed = minSpeed;
+                            this.maxSpeed = maxSpeed;
+                            this.reset();
+                        }
+                        reset() {
+                            this.x = Math.random() * canvas.width;
+                            this.y = Math.random() * canvas.height;
+                            this.radius = (Math.random() * 200) + 150;
+                            this.color = this.colors[Math.floor(Math.random() * this.colors.length)];
+                            const angle = Math.random() * Math.PI * 2;
+                            const speed = Math.random() * (this.maxSpeed - this.minSpeed) + this.minSpeed;
+                            this.vx = Math.cos(angle) * speed;
+                            this.vy = Math.sin(angle) * speed;
+                        }
+                        draw() {
+                            let gradient = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.radius);
+                            gradient.addColorStop(0, this.color);
+                            gradient.addColorStop(1, 'transparent');
+                            ctx.fillStyle = gradient;
+                            ctx.beginPath();
+                            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                        update() {
+                            this.x += this.vx;
+                            this.y += this.vy;
+                            if (this.x - this.radius < 0 || this.x + this.radius > canvas.width) {
+                                this.vx *= -1;
+                                if (this.x - this.radius < 0) this.x = this.radius;
+                                if (this.x + this.radius > canvas.width) this.x = canvas.width - this.radius;
+                            }
+                            if (this.y - this.radius < 0 || this.y + this.radius > canvas.height) {
+                                this.vy *= -1;
+                                if (this.y - this.radius < 0) this.y = this.radius;
+                                if (this.y + this.radius > canvas.height) this.y = canvas.height - this.radius;
+                            }
+                        }
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#020210';
+                        if (!isResize || this.blobs.length === 0) {
+                            this.blobs = [];
+                            for (let i = 0; i < this.blobCount; i++) {
+                                this.blobs.push(new this.Blob(this.colors, this.minSpeed, this.maxSpeed));
+                            }
+                        } else {
+                            this.blobs.forEach(blob => blob.reset()); // Reset on resize
+                        }
+                    },
+                    animate: function() {
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        ctx.globalCompositeOperation = 'lighter';
+                        for (let i = 0; i < this.blobs.length; i++) {
+                            this.blobs[i].update();
+                            this.blobs[i].draw();
+                        }
+                        ctx.globalCompositeOperation = 'source-over';
+                    },
+                    cleanup: function() { /* No listeners */ }
+                },
+
+                // --- 3. 3D STARFIELD ---
+                'starfield3d': {
+                    stars: [],
+                    starCount: 800,
+                    starSpeed: 2,
+                    trailEffect: 0.1,
+                    mouseInfluence: 0.05,
+                    maxDepth: 0,
+                    centerX: 0,
+                    centerY: 0,
+                    targetCenterX: 0,
+                    targetCenterY: 0,
+                    data: { 
+                        title: '3D Starfield', 
+                        desc: 'A 3D-like starfield. Move your mouse to change the vanishing point.',
+                        textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)'
+                    },
+                    Star: class {
+                        constructor(maxDepth) { this.maxDepth = maxDepth; this.reset(); }
+                        reset() {
+                            this.x = (Math.random() - 0.5) * canvas.width;
+                            this.y = (Math.random() - 0.5) * canvas.height;
+                            this.z = this.maxDepth;
+                            this.z_previous = this.maxDepth;
+                        }
+                        update(speed) {
+                            this.z_previous = this.z;
+                            this.z -= speed;
+                            if (this.z < 1) { this.reset(); }
+                        }
+                        draw(centerX, centerY, maxDepth) {
+                            let k = maxDepth / this.z;
+                            let screenX = this.x * k + centerX;
+                            let screenY = this.y * k + centerY;
+                            let radius = (1 - this.z / maxDepth) * 2.5;
+                            let opacity = (1 - this.z / maxDepth) * 0.7 + 0.3;
+                            let k_prev = maxDepth / this.z_previous;
+                            let screenX_prev = this.x * k_prev + centerX;
+                            let screenY_prev = this.y * k_prev + centerY;
+                            ctx.beginPath();
+                            ctx.moveTo(screenX_prev, screenY_prev);
+                            ctx.lineTo(screenX, screenY);
+                            ctx.strokeStyle = `rgba(255, 255, 255, ${opacity * 0.5})`;
+                            ctx.lineWidth = radius * 2;
+                            ctx.stroke();
+                            ctx.beginPath();
+                            ctx.arc(screenX, screenY, radius, 0, Math.PI * 2);
+                            ctx.fillStyle = `rgba(255, 255, 255, ${opacity})`;
+                            ctx.fill();
+                        }
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#00000a';
+                        this.centerX = canvas.width / 2;
+                        this.centerY = canvas.height / 2;
+                        this.targetCenterX = this.centerX;
+                        this.targetCenterY = this.centerY;
+                        this.maxDepth = canvas.width / 2;
+                        if (!isResize || this.stars.length === 0) {
+                            this.stars = [];
+                            for (let i = 0; i < this.starCount; i++) {
+                                let star = new this.Star(this.maxDepth);
+                                star.z = Math.random() * this.maxDepth;
+                                this.stars.push(star);
+                            }
+                        } else {
+                            this.stars.forEach(star => { star.maxDepth = this.maxDepth; star.reset(); });
+                        }
+                        window.addEventListener('mousemove', this.handleMouseMove);
+                        window.addEventListener('mouseout', this.handleMouseOut);
+                    },
+                    animate: function() {
+                        this.centerX += (this.targetCenterX - this.centerX) * this.mouseInfluence;
+                        this.centerY += (this.targetCenterY - this.centerY) * this.mouseInfluence;
+                        ctx.fillStyle = `rgba(0, 0, 10, ${this.trailEffect})`;
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        for (const star of this.stars) {
+                            star.update(this.starSpeed);
+                            star.draw(this.centerX, this.centerY, this.maxDepth);
+                        }
+                    },
+                    handleMouseMove: function(e) {
+                        this.targetCenterX = e.clientX;
+                        this.targetCenterY = e.clientY;
+                    }.bind(this), // Bind 'this' to the animation object
+                    handleMouseOut: function() {
+                        this.targetCenterX = canvas.width / 2;
+                        this.targetCenterY = canvas.height / 2;
+                    }.bind(this),
+                    cleanup: function() {
+                        window.removeEventListener('mousemove', this.handleMouseMove);
+                        window.removeEventListener('mouseout', this.handleMouseOut);
+                    }
+                },
+                
+                // --- 4. FLOATING BOKEH ---
+                'bokeh': {
+                    particles: [],
+                    particleCount: 70,
+                    mouseRadius: 120,
+                    pushForce: 0.08,
+                    colors: ['rgba(255, 255, 220, 0.2)', 'rgba(180, 220, 255, 0.2)', 'rgba(255, 200, 255, 0.2)'],
+                    data: { 
+                        title: 'Floating Bokeh', 
+                        desc: 'Soft, atmospheric orbs. Move your mouse to gently push them.',
+                        textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)'
+                    },
+                    Particle: class {
+                        constructor(colors) {
+                            this.colors = colors;
+                            this.x = Math.random() * canvas.width;
+                            this.y = Math.random() * canvas.height;
+                            this.radius = Math.random() * 25 + 15;
+                            this.baseSpeed = Math.random() * 0.3 + 0.1;
+                            this.speedY = -this.baseSpeed;
+                            this.color = this.colors[Math.floor(Math.random() * this.colors.length)];
+                            this.wobbleAngle = Math.random() * Math.PI * 2;
+                            this.wobbleSpeed = (Math.random() - 0.5) * 0.01;
+                            this.wobbleAmount = Math.random() * 1 + 0.5;
+                        }
+                        draw() {
+                            ctx.beginPath();
+                            ctx.globalAlpha = 0.5;
+                            ctx.fillStyle = this.color;
+                            ctx.shadowColor = this.color;
+                            ctx.shadowBlur = 25;
+                            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                            ctx.fill();
+                            ctx.shadowBlur = 0;
+                            ctx.globalAlpha = 1.0;
+                        }
+                        update(mouse, mouseRadius, pushForce) {
+                            this.y += this.speedY;
+                            this.wobbleAngle += this.wobbleSpeed;
+                            this.x += Math.sin(this.wobbleAngle) * this.wobbleAmount;
+                            if (mouse.x !== null) {
+                                let dx = this.x - mouse.x;
+                                let dy = this.y - mouse.y;
+                                let distance = Math.sqrt(dx * dx + dy * dy);
+                                if (distance < mouseRadius + this.radius) {
+                                    let pushX = dx / distance;
+                                    let pushY = dy / distance;
+                                    let force = (mouseRadius - distance) / mouseRadius;
+                                    this.x += pushX * force * pushForce * this.radius;
+                                    this.y += pushY * force * pushForce * this.radius;
+                                }
+                            }
+                            if (this.y < -this.radius) {
+                                this.y = canvas.height + this.radius;
+                                this.x = Math.random() * canvas.width;
+                                this.wobbleAngle = Math.random() * Math.PI * 2;
+                            }
+                            this.draw();
+                        }
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#0a0a1a';
+                        if (!isResize || this.particles.length === 0) {
+                            this.particles = [];
+                            for (let i = 0; i < this.particleCount; i++) {
+                                this.particles.push(new this.Particle(this.colors));
+                            }
+                        }
+                        window.addEventListener('mousemove', this.handleMouseMove);
+                        window.addEventListener('mouseout', this.handleMouseOut);
+                    },
+                    animate: function() {
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        for (let i = 0; i < this.particles.length; i++) {
+                            this.particles[i].update(mouse, this.mouseRadius, this.pushForce);
+                        }
+                    },
+                    handleMouseMove: function(event) { mouse.x = event.x; mouse.y = event.y; },
+                    handleMouseOut: function() { mouse.x = null; mouse.y = null; },
+                    cleanup: function() {
+                        window.removeEventListener('mousemove', this.handleMouseMove);
+                        window.removeEventListener('mouseout', this.handleMouseOut);
+                    }
+                },
+                
+                // --- 5. PARTICLE CONSTELLATION ---
+                'constellation': {
+                    particles: [],
+                    maxConnectDist: 120,
+                    particleSpeed: 0.5,
+                    particleColor: 'rgba(255, 255, 255, 0.8)',
+                    mouseRadius: 150,
+                    data: { 
+                        title: 'Particle Constellation', 
+                        desc: 'Animated particle constellation. Move your mouse to interact.',
+                        textShadow: '0 2px 10px rgba(0, 0, 0, 0.5)'
+                    },
+                    Particle: class {
+                        constructor(x, y, dirX, dirY, size, color) {
+                            this.x = x; this.y = y; this.directionX = dirX; this.directionY = dirY;
+                            this.size = size; this.color = color;
+                        }
+                        draw() {
+                            ctx.beginPath();
+                            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2, false);
+                            ctx.fillStyle = this.color;
+                            ctx.fill();
+                        }
+                        update() {
+                            if (this.x > canvas.width || this.x < 0) { this.directionX = -this.directionX; }
+                            if (this.y > canvas.height || this.y < 0) { this.directionY = -this.directionY; }
+                            this.x += this.directionX;
+                            this.y += this.directionY;
+                            this.draw();
+                        }
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#020024';
+                        this.particles = [];
+                        let num = (canvas.height * canvas.width) / 9000;
+                        if (num > 200) num = 200; if (num < 70) num = 70;
+                        for (let i = 0; i < num; i++) {
+                            let size = (Math.random() * 1.5) + 1;
+                            let x = (Math.random() * ((innerWidth - size * 2) - (size * 2)) + size * 2);
+                            let y = (Math.random() * ((innerHeight - size * 2) - (size * 2)) + size * 2);
+                            let dirX = (Math.random() * this.particleSpeed * 2) - this.particleSpeed;
+                            let dirY = (Math.random() * this.particleSpeed * 2) - this.particleSpeed;
+                            this.particles.push(new this.Particle(x, y, dirX, dirY, size, this.particleColor));
+                        }
+                        window.addEventListener('mousemove', this.handleMouseMove);
+                        window.addEventListener('mouseout', this.handleMouseOut);
+                    },
+                    connect: function() {
+                        for (let a = 0; a < this.particles.length; a++) {
+                            for (let b = a; b < this.particles.length; b++) {
+                                let dx = this.particles[a].x - this.particles[b].x;
+                                let dy = this.particles[a].y - this.particles[b].y;
+                                let dist = Math.sqrt(dx * dx + dy * dy);
+                                if (dist < this.maxConnectDist) {
+                                    let opacity = 1 - (dist / this.maxConnectDist);
+                                    ctx.strokeStyle = `rgba(255, 255, 255, ${opacity * 0.2})`;
+                                    ctx.lineWidth = 1;
+                                    ctx.beginPath();
+                                    ctx.moveTo(this.particles[a].x, this.particles[a].y);
+                                    ctx.lineTo(this.particles[b].x, this.particles[b].y);
+                                    ctx.stroke();
+                                }
+                            }
+                            if (mouse.x !== null) {
+                                let dx = this.particles[a].x - mouse.x;
+                                let dy = this.particles[a].y - mouse.y;
+                                let distToMouse = Math.sqrt(dx * dx + dy * dy);
+                                if (distToMouse < this.mouseRadius) {
+                                    let opacity = 1 - (distToMouse / this.mouseRadius);
+                                    ctx.strokeStyle = `rgba(255, 255, 255, ${opacity * 0.5})`;
+                                    ctx.lineWidth = 1;
+                                    ctx.beginPath();
+                                    ctx.moveTo(this.particles[a].x, this.particles[a].y);
+                                    ctx.lineTo(mouse.x, mouse.y);
+                                    ctx.stroke();
+                                }
+                            }
+                        }
+                    },
+                    animate: function() {
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        for (let i = 0; i < this.particles.length; i++) {
+                            this.particles[i].update();
+                        }
+                        this.connect();
+                    },
+                    handleMouseMove: function(event) { mouse.x = event.x; mouse.y = event.y; },
+                    handleMouseOut: function() { mouse.x = null; mouse.y = null; },
+                    cleanup: function() {
+                        window.removeEventListener('mousemove', this.handleMouseMove);
+                        window.removeEventListener('mouseout', this.handleMouseOut);
+                    }
+                },
+                
+                // --- 6. STATIC NOISE ---
+                'static': {
+                    particleCount: 0,
+                    particleDensity: 0.8,
+                    fadeSpeed: 0.1,
+                    particleSize: 2,
+                    data: { 
+                        title: 'Static Noise', 
+                        desc: 'A simple, ambient film grain or static noise effect.',
+                        textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)'
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#111';
+                        this.particleCount = Math.floor((canvas.width * canvas.height) / (1000 / this.particleDensity));
+                    },
+                    animate: function() {
+                        ctx.fillStyle = `rgba(17, 17, 17, ${this.fadeSpeed})`;
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        for (let i = 0; i < this.particleCount; i++) {
+                            const x = Math.random() * canvas.width;
+                            const y = Math.random() * canvas.height;
+                            const opacity = Math.random() * 0.35;
+                            ctx.fillStyle = `rgba(255, 255, 255, ${opacity})`;
+                            ctx.fillRect(x, y, this.particleSize, this.particleSize);
+                        }
+                    },
+                    cleanup: function() { /* No listeners */ }
+                },
+
+                // --- 7. CRYSTALLINE WEB ---
+                'web': {
+                    particles: [],
+                    particleCount: 80,
+                    particleSpeed: 0.3,
+                    mouseRadius: 250,
+                    baseOpacity: 0.05,
+                    peakOpacity: 0.5,
+                    lineColor: 'rgba(180, 200, 255, ',
+                    data: { 
+                        title: 'Crystalline Web', 
+                        desc: 'A moving web of triangles. Move your mouse to light up areas.',
+                        textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)'
+                    },
+                    Particle: class {
+                        constructor(speed) {
+                            this.speed = speed;
+                            this.x = Math.random() * canvas.width;
+                            this.y = Math.random() * canvas.height;
+                            this.directionX = (Math.random() - 0.5) * this.speed * 2;
+                            this.directionY = (Math.random() - 0.5) * this.speed * 2;
+                        }
+                        update() {
+                            this.x += this.directionX;
+                            this.y += this.directionY;
+                            if (this.x > canvas.width || this.x < 0) { this.directionX = -this.directionX; }
+                            if (this.y > canvas.height || this.y < 0) { this.directionY = -this.directionY; }
+                        }
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#080010';
+                        if (!isResize || this.particles.length === 0) {
+                            this.particles = [];
+                            for (let i = 0; i < this.particleCount; i++) {
+                                this.particles.push(new this.Particle(this.particleSpeed));
+                            }
+                        }
+                        window.addEventListener('mousemove', this.handleMouseMove);
+                        window.addEventListener('mouseout', this.handleMouseOut);
+                    },
+                    animate: function() {
+                        if (typeof Delaunator === 'undefined') {
+                            ctx.fillStyle = 'red';
+                            ctx.font = '20px Arial';
+                            ctx.fillText('Error: Delaunator library not loaded.', 10, 50);
+                            return;
+                        }
+                        ctx.fillStyle = '#080010';
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        const points = [];
+                        for (const particle of this.particles) {
+                            particle.update();
+                            points.push([particle.x, particle.y]);
+                        }
+                        points.push([0, 0], [canvas.width, 0], [0, canvas.height], [canvas.width, canvas.height]);
+                        if (mouse.x !== null) { points.push([mouse.x, mouse.y]); }
+
+                        const delaunay = Delaunator.from(points);
+                        const triangles = delaunay.triangles;
+                        for (let i = 0; i < triangles.length; i += 3) {
+                            const p1 = points[triangles[i]];
+                            const p2 = points[triangles[i + 1]];
+                            const p3 = points[triangles[i + 2]];
+                            const cX = (p1[0] + p2[0] + p3[0]) / 3;
+                            const cY = (p1[1] + p2[1] + p3[1]) / 3;
+                            let opacity = this.baseOpacity;
+                            if (mouse.x !== null) {
+                                const dx = cX - mouse.x;
+                                const dy = cY - mouse.y;
+                                const distance = Math.sqrt(dx * dx + dy * dy);
+                                if (distance < this.mouseRadius) {
+                                    const fade = 1 - (distance / this.mouseRadius);
+                                    opacity = this.baseOpacity + (this.peakOpacity - this.baseOpacity) * fade;
+                                }
+                            }
+                            ctx.beginPath();
+                            ctx.moveTo(p1[0], p1[1]);
+                            ctx.lineTo(p2[0], p2[1]);
+                            ctx.lineTo(p3[0], p3[1]);
+                            ctx.closePath();
+                            ctx.strokeStyle = this.lineColor + opacity + ')';
+                            ctx.lineWidth = 1;
+                            ctx.stroke();
+                        }
+                    },
+                    handleMouseMove: function(event) { mouse.x = event.x; mouse.y = event.y; },
+                    handleMouseOut: function() { mouse.x = null; mouse.y = null; },
+                    cleanup: function() {
+                        window.removeEventListener('mousemove', this.handleMouseMove);
+                        window.removeEventListener('mouseout', this.handleMouseOut);
+                    }
+                },
+                
+                // --- 8. CIRCUIT GRID ---
+                'circuit': {
+                    signals: [],
+                    gridPoints: [],
+                    gridSpacing: 40,
+                    fadeSpeed: 0.2,
+                    signalCount: 100,
+                    gridColor: 'rgba(50, 80, 150, 0.3)',
+                    signalColor: 'rgba(0, 255, 255, 0.8)',
+                    signalGlow: 'rgba(0, 255, 255, 1)',
+                    gridCanvas: document.createElement('canvas'),
+                    get gridCtx() { return this.gridCanvas.getContext('2d'); },
+                    data: { 
+                        title: 'Circuit Grid', 
+                        desc: 'Ambient background with signals traveling along a static grid.',
+                        textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)'
+                    },
+                    lerp: (a, b, t) => a + (b - a) * t,
+                    Signal: class {
+                        constructor(gridPoints) { this.gridPoints = gridPoints; this.reset(); }
+                        reset() {
+                            this.startPoint = this.endPoint || this.gridPoints[Math.floor(Math.random() * this.gridPoints.length)];
+                            this.endPoint = this.gridPoints[Math.floor(Math.random() * this.gridPoints.length)];
+                            while (!this.startPoint || !this.endPoint || this.startPoint === this.endPoint) {
+                                this.endPoint = this.gridPoints[Math.floor(Math.random() * this.gridPoints.length)];
+                            }
+                            this.progress = 0;
+                            this.speed = Math.random() * 0.01 + 0.005;
+                        }
+                        update() {
+                            this.progress += this.speed;
+                            if (this.progress >= 1) { this.reset(); }
+                        }
+                        draw(ctx, lerp, signalColor, signalGlow) {
+                            const currentX = lerp(this.startPoint.x, this.endPoint.x, this.progress);
+                            const currentY = lerp(this.startPoint.y, this.endPoint.y, this.progress);
+                            ctx.beginPath();
+                            ctx.strokeStyle = signalColor;
+                            ctx.lineWidth = 1.5;
+                            ctx.shadowColor = signalGlow;
+                            ctx.shadowBlur = 10;
+                            ctx.moveTo(this.startPoint.x, this.startPoint.y);
+                            ctx.lineTo(currentX, currentY);
+                            ctx.stroke();
+                            ctx.shadowBlur = 0;
+                        }
+                    },
+                    drawStaticGrid: function() {
+                        const gCtx = this.gridCtx;
+                        gCtx.clearRect(0, 0, this.gridCanvas.width, this.gridCanvas.height);
+                        gCtx.strokeStyle = this.gridColor;
+                        gCtx.fillStyle = this.gridColor;
+                        this.gridPoints = [];
+                        const cols = Math.floor(this.gridCanvas.width / this.gridSpacing);
+                        const rows = Math.floor(this.gridCanvas.height / this.gridSpacing);
+                        const offsetX = (this.gridCanvas.width - cols * this.gridSpacing) / 2;
+                        const offsetY = (this.gridCanvas.height - rows * this.gridSpacing) / 2;
+                        for (let i = 0; i <= cols; i++) {
+                            const x = offsetX + i * this.gridSpacing;
+                            gCtx.beginPath(); gCtx.moveTo(x, offsetY); gCtx.lineTo(x, offsetY + rows * this.gridSpacing); gCtx.stroke();
+                            for (let j = 0; j <= rows; j++) {
+                                const y = offsetY + j * this.gridSpacing;
+                                this.gridPoints.push({ x: x, y: y });
+                                gCtx.beginPath(); gCtx.arc(x, y, 1.5, 0, Math.PI * 2); gCtx.fill();
+                            }
+                        }
+                        for (let j = 0; j <= rows; j++) {
+                            const y = offsetY + j * this.gridSpacing;
+                            gCtx.beginPath(); gCtx.moveTo(offsetX, y); gCtx.lineTo(offsetX + cols * this.gridSpacing, y); gCtx.stroke();
+                        }
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#020210';
+                        this.gridCanvas.width = canvas.width;
+                        this.gridCanvas.height = canvas.height;
+                        this.drawStaticGrid();
+                        if (!isResize || this.signals.length === 0) {
+                            this.signals = [];
+                            for (let i = 0; i < this.signalCount; i++) {
+                                this.signals.push(new this.Signal(this.gridPoints));
+                            }
+                        } else {
+                            this.signals.forEach(signal => { signal.gridPoints = this.gridPoints; signal.reset(); });
+                        }
+                    },
+                    animate: function() {
+                        ctx.fillStyle = `rgba(2, 2, 16, ${this.fadeSpeed})`;
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        ctx.drawImage(this.gridCanvas, 0, 0);
+                        for (const signal of this.signals) {
+                            signal.update();
+                            signal.draw(ctx, this.lerp, this.signalColor, this.signalGlow);
+                        }
+                    },
+                    cleanup: function() { /* No listeners */ }
+                },
+
+                // --- 9. WATER RIPPLES ---
+                'water': {
+                    ripples: [],
+                    autoRippleChance: 0.015,
+                    rippleColor: 'rgba(180, 220, 255, ',
+                    data: { 
+                        title: 'Water Ripples', 
+                        desc: 'A calm water surface. Click or tap anywhere to create a ripple.',
+                        textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)'
+                    },
+                    Ripple: class {
+                        constructor(x, y, radius, speed, maxRadius, life) {
+                            this.x = x; this.y = y; this.radius = radius;
+                            this.speed = speed; this.maxRadius = maxRadius;
+                            this.life = life;
+                        }
+                        update() { this.radius += this.speed; this.life -= 0.015; }
+                        draw() {
+                            if (this.life <= 0) return;
+                            const opacity = Math.sin(this.life * Math.PI) * 0.5;
+                            const progress = this.radius / this.maxRadius;
+                            const lineWidth = (1 - progress) * 2.5 + 0.5;
+                            ctx.beginPath();
+                            ctx.strokeStyle = animations.water.rippleColor + opacity + ')'; // Access parent
+                            ctx.lineWidth = lineWidth;
+                            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                            ctx.stroke();
+                        }
+                    },
+                    createRipple: function(x, y, isUserClick = false) {
+                        const speed = isUserClick ? 1.5 : (Math.random() * 0.5 + 0.2);
+                        const maxRadius = isUserClick ? 300 : (Math.random() * 100 + 50);
+                        const life = isUserClick ? 1.0 : 0.7;
+                        this.ripples.push(new this.Ripple(x, y, 1, speed, maxRadius, life));
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#040810';
+                        if (!isResize) { this.ripples = []; }
+                        canvas.addEventListener('mousedown', this.handleMouseDown);
+                        canvas.addEventListener('touchstart', this.handleTouchStart);
+                    },
+                    animate: function() {
+                        ctx.fillStyle = '#040810';
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        if (Math.random() < this.autoRippleChance) {
+                            this.createRipple(Math.random() * canvas.width, Math.random() * canvas.height, false);
+                        }
+                        for (let i = this.ripples.length - 1; i >= 0; i--) {
+                            const ripple = this.ripples[i];
+                            ripple.update();
+                            ripple.draw();
+                            if (ripple.life <= 0 || ripple.radius >= ripple.maxRadius) {
+                                this.ripples.splice(i, 1);
+                            }
+                        }
+                    },
+                    handleMouseDown: function(e) { animations.water.createRipple(e.clientX, e.clientY, true); }, // Use object name
+                    handleTouchStart: function(e) {
+                        e.preventDefault();
+                        if (e.touches[0]) { animations.water.createRipple(e.touches[0].clientX, e.touches[0].clientY, true); }
+                    },
+                    cleanup: function() {
+                        canvas.removeEventListener('mousedown', this.handleMouseDown);
+                        canvas.removeEventListener('touchstart', this.handleTouchStart);
+                    }
+                },
+                
+                // --- 10. HORIZON LINES ---
+                'horizon': {
+                    lines: [],
+                    lineCount: 80,
+                    maxScrollSpeed: 2.0,
+                    yRatio: 0.5,
+                    mouseSmoothing: 0.05,
+                    baseColor: [150, 220, 255],
+                    data: { 
+                        title: 'Horizon Lines', 
+                        desc: 'Parallax scrolling lines. Move your mouse up/down to change speed.',
+                        textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)'
+                    },
+                    Line: class {
+                        constructor(y, yRatio, maxScrollSpeed, baseColor) {
+                            this.baseY = y;
+                            const horizonY = canvas.height * yRatio;
+                            const progress = (this.baseY - horizonY) / (canvas.height - horizonY);
+                            this.baseSpeed = progress * maxScrollSpeed;
+                            this.amplitude1 = progress * 15 + 2;
+                            this.frequency1 = 0.005 + progress * 0.005;
+                            this.amplitude2 = progress * 3 + 1;
+                            this.frequency2 = 0.02 + progress * 0.01;
+                            this.phase = Math.random() * Math.PI * 2;
+                            this.opacity = progress * 0.6 + 0.1;
+                            this.color = `rgba(${baseColor[0]}, ${baseColor[1]}, ${baseColor[2]}, ${this.opacity})`;
+                            this.lineWidth = progress * 1.5 + 0.5;
+                        }
+                        calculateY(x) {
+                            const wave1 = Math.sin(x * this.frequency1 + this.phase) * this.amplitude1;
+                            const wave2 = Math.sin(x * this.frequency2 - this.phase * 1.5) * this.amplitude2;
+                            return this.baseY + wave1 + wave2;
+                        }
+                        draw(currentSpeed) {
+                            ctx.beginPath();
+                            ctx.strokeStyle = this.color;
+                            ctx.lineWidth = this.lineWidth;
+                            ctx.moveTo(0, this.calculateY(0));
+                            for (let x = 1; x < canvas.width; x++) {
+                                ctx.lineTo(x, this.calculateY(x));
+                            }
+                            ctx.stroke();
+                            this.phase += this.baseSpeed * currentSpeed * 0.1;
+                        }
+                    },
+                    init: function(isResize = false) {
+                        document.body.style.backgroundColor = '#050510';
+                        this.lines = [];
+                        const horizonY = canvas.height * this.yRatio;
+                        for (let i = 0; i < this.lineCount; i++) {
+                            const y = horizonY + (canvas.height - horizonY) * Math.pow(i / this.lineCount, 1.5);
+                            this.lines.push(new this.Line(y, this.yRatio, this.maxScrollSpeed, this.baseColor));
+                        }
+                        window.addEventListener('mousemove', this.handleMouseMove);
+                        window.addEventListener('mouseout', this.handleMouseOut);
+                    },
+                    animate: function() {
+                        ctx.fillStyle = '#050510';
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        mouse.currentSpeed += (mouse.targetSpeed - mouse.currentSpeed) * this.mouseSmoothing;
+                        for (const line of this.lines) {
+                            line.draw(mouse.currentSpeed);
+                        }
+                    },
+                    handleMouseMove: function(e) { mouse.targetSpeed = (e.clientY / canvas.height) * 2.0 + 0.1; },
+                    handleMouseOut: function() { mouse.targetSpeed = 1.0; },
+                    cleanup: function() {
+                        window.removeEventListener('mousemove', this.handleMouseMove);
+                        window.removeEventListener('mouseout', this.handleMouseOut);
+                    }
+                }
+            };
+
+            
+            // ===========================================
+            // --- MANAGER FUNCTIONS ---
+            // ===========================================
+
+            /**
+             * Updates the UI text and styles.
+             */
+            function updateUI(data) {
+                // Fade out text
+                contentTitle.style.opacity = 0;
+                contentDesc.style.opacity = 0;
+                
+                setTimeout(() => {
+                    // Update content
+                    contentTitle.textContent = data.title;
+                    contentDesc.textContent = data.desc;
+                    
+                    // Apply new styles
+                    const shadow = data.textShadow || '0 2px 10px rgba(0, 0, 0, 0.7)';
+                    contentTitle.style.textShadow = shadow;
+                    contentDesc.style.textShadow = shadow;
+                    
+                    // Fade in text
+                    contentTitle.style.opacity = 1;
+                    contentDesc.style.opacity = 1;
+                }, 300); // Wait for fade-to-black to be underway
+
+                // Update active button
+                const buttons = document.querySelectorAll('.switcher-button');
+                buttons.forEach(btn => {
+                    if (btn.dataset.key === currentAnimationName) {
+                        btn.classList.add('active');
+                    } else {
+                        btn.classList.remove('active');
+                    }
+                });
+            }
+
+            /**
+             * Dynamically builds the switcher buttons.
+             */
+            function buildUI() {
+                buttonContainer.innerHTML = ''; // Clear existing
+                for (const key in animations) {
+                    const button = document.createElement('button');
+                    button.className = 'switcher-button';
+                    button.textContent = animations[key].data.title;
+                    button.dataset.key = key;
+                    button.addEventListener('click', () => {
+                        if (key !== currentAnimationName && !isFadingOut && !isFadingIn) {
+                            switchBackground(key);
+                        }
+                    });
+                    buttonContainer.appendChild(button);
+                }
+            }
+
+            /**
+             * Initiates the fade-out to switch animations.
+             */
+            function switchBackground(name) {
+                if (isFadingOut || isFadingIn) return; // Prevent spamming
+                
+                isFadingOut = true;
+                animationToSwitchTo = name;
+            }
+
+            /**
+            * The single, master animation loop with transitions.
+            */
+            function masterAnimate() {
+                ctx.save(); // Save default context state
+                
+                if (isFadingOut) {
+                    // 1. Keep running the *old* animation
+                    animations[currentAnimationName].animate();
+                    
+                    // 2. Draw fade-out rectangle
+                    fadeOpacity = Math.min(1, fadeOpacity + fadeSpeed);
+                    ctx.fillStyle = `rgba(0, 0, 0, ${fadeOpacity})`;
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    
+                    // 3. Check if fade-out is complete
+                    if (fadeOpacity >= 1) {
+                        isFadingOut = false;
+                        isFadingIn = true;
+                        
+                        // 4. Now, *actually* switch the animation logic
+                        animations[currentAnimationName].cleanup();
+                        currentAnimationName = animationToSwitchTo;
+                        animationToSwitchTo = null;
+                        
+                        // 5. Init new animation and update UI
+                        animations[currentAnimationName].init(false); // Run full init
+                        updateUI(animations[currentAnimationName].data);
+                    }
+                } else if (isFadingIn) {
+                    // 1. Run the *new* animation
+                    animations[currentAnimationName].animate();
+                    
+                    // 2. Draw fade-in rectangle (fading *out*)
+                    fadeOpacity = Math.max(0, fadeOpacity - fadeSpeed);
+                    ctx.fillStyle = `rgba(0, 0, 0, ${fadeOpacity})`;
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    
+                    // 3. Check if fade-in is complete
+                    if (fadeOpacity <= 0) {
+                        isFadingIn = false;
+                    }
+                } else if (currentAnimationName) {
+                    // Normal animation loop
+                    animations[currentAnimationName].animate();
+                }
+                
+                ctx.restore(); // Restore to default
+                globalAnimationId = requestAnimationFrame(masterAnimate);
+            }
+
+            /**
+             * Master resize handler.
+             */
+            function handleResize() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                
+                // Re-initialize the current animation with resize flag
+                if (currentAnimationName && animations[currentAnimationName]) {
+                    animations[currentAnimationName].init(true);
+                }
+            }
+
+            // --- Public API ---
+            return {
+                start: function(defaultAnimation) {
+                    // Set initial canvas size
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight;
+
+                    buildUI();
+                    window.addEventListener('resize', handleResize);
+                    
+                    // Set initial animation
+                    currentAnimationName = defaultAnimation;
+                    animations[currentAnimationName].init(false);
+                    updateUI(animations[currentAnimationName].data);
+                    
+                    // Start the master loop
+                    masterAnimate();
+                }
+            };
+        })();
+
+        // --- START THE APPLICATION ---
+        // Start with 'digital' as the default
+        animationManager.start('digital');
+
+    </script>
+</body>
+</html>
+
